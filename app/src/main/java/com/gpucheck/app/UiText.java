@@ -474,6 +474,7 @@ final class UiText {
         List<String> lines = new ArrayList<>(report.limits);
         Boolean calibrated = report.cgroupCalibrated();
         if (calibrated != null && !calibrated) lines.add(get(R.string.cgroup_check_unavailable));
+        else if (report.cgroupPartial()) lines.add(get(R.string.cgroup_check_partial));
         return String.join("\n", lines);
     }
 }

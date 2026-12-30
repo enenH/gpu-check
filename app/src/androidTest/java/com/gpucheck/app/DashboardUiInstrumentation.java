@@ -138,8 +138,40 @@ public final class DashboardUiInstrumentation extends Instrumentation {
         icon();
     }
 
+    /** Usable but incomplete cgroup coverage is neither "available" nor "unavailable", and must not go stale. */
+    private void cgroupCoverage() throws Exception {
+        JSONObject report = clean();
+        JSONObject scan = report.getJSONObject("cgroupScan");
+        String available = string(R.string.cgroup_check_available), partial = string(R.string.cgroup_check_partial),
+                unavailable = string(R.string.cgroup_check_unavailable);
+        for (String missing : new String[]{"missingDetectionAvailable", "freshCoverageThisSample"}) {
+            scan.put("available", true).put("calibrationValid", true).put("complete", false).put("status", "partial")
+                    .put("missingDetectionAvailable", true).put("freshCoverageThisSample", true).put(missing, false);
+            coverage(report, partial, available, unavailable);
+        }
+        scan.put("missingDetectionAvailable", true).put("freshCoverageThisSample", true).put("complete", true).put("status", "complete");
+        coverage(report, available, partial, unavailable);
+        scan.put("available", false).put("calibrationValid", false).put("missingDetectionAvailable", false).put("freshCoverageThisSample", false);
+        coverage(report, unavailable, partial, available);
+    }
+
+    private void coverage(JSONObject report, String expected, String... absent) throws Exception {
+        UiReport complete = UiReport.parse(clean().toString(), 0, 0);
+        publish(report.toString(), true, null);
+        onMain(() -> {
+            String text = allText(activity.evidence.root), limits = activity.evidence.limits.getText().toString();
+            check(text.contains(expected), "cgroup coverage state is missing: " + expected);
+            for (String other : absent) check(!text.contains(other), "Contradictory cgroup coverage state: " + other);
+            check(activity.report().channelCoverage.limited == complete.channelCoverage.limited
+                    + (expected.equals(string(R.string.cgroup_check_available)) ? 0 : 1), "Restricted cgroup coverage must count as limited");
+            check(limits.contains(expected) != expected.equals(string(R.string.cgroup_check_available)),
+                    "Session limits must list exactly the restricted cgroup states: " + limits);
+        });
+    }
+
     private void everyState() throws Exception {
         tour();
+        cgroupCoverage();
 
         publish(clean().toString(), true, null);
         onMain(() -> {

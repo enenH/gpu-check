@@ -317,6 +317,13 @@ final class UiReport {
         return scan == null ? null : scan.optBoolean("available") && scan.optBoolean("calibrationValid");
     }
 
+    /** Some layouts can prove presence, but this sample's coverage cannot confirm a missing path. */
+    boolean cgroupPartial() {
+        if (!Boolean.TRUE.equals(cgroupCalibrated())) return false;
+        JSONObject scan = cgroupScan();
+        return !scan.optBoolean("missingDetectionAvailable", true) || !scan.optBoolean("freshCoverageThisSample", true);
+    }
+
     /**
      * Freshness of the slot-frequency warning. The report is re-read between publications, so the age at receipt
      * plus the time since receipt has to stay inside the collector's own expiry.
@@ -337,7 +344,7 @@ final class UiReport {
         channelCoverage.add(maxCpu < 0 ? State.CHECKING : denied > 0 || !source.optBoolean("scanComplete", true)
                 ? State.LIMITED : State.CLEAR);
         Boolean cgroup = cgroupCalibrated();
-        channelCoverage.add(cgroup == null ? State.UNSUPPORTED : cgroup ? State.CLEAR : State.LIMITED);
+        channelCoverage.add(cgroup == null ? State.UNSUPPORTED : cgroup && !cgroupPartial() ? State.CLEAR : State.LIMITED);
         JSONObject futex = source.optJSONObject("futexPi");
         channelCoverage.add(futex != null && futex.optBoolean("available") ? State.CLEAR : State.UNSUPPORTED);
         channelCoverage.add(source.optBoolean("avcReaderRunning") ? State.CLEAR : State.UNSUPPORTED);

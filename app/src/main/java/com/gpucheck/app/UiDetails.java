@@ -363,21 +363,34 @@ final class UiDetails {
         if (scan != null) {
             EvidenceSheet.Section controls = sheet.section(s(R.string.cgroup_controls));
             flag(controls, R.string.cgroup_calibrated, scan, "calibrationValid");
+            if (scan.has("missingDetectionAvailable")) {
+                flag(controls, R.string.cgroup_missing_detectable, scan, "missingDetectionAvailable");
+                flag(controls, R.string.cgroup_fresh_coverage, scan, "freshCoverageThisSample");
+            }
             JSONArray proc = scan.optJSONArray("procControls");
             for (int i = 0; proc != null && i < proc.length(); i++) if (proc.optJSONObject(i) != null) controls.mono(probe(proc.optJSONObject(i)));
             JSONArray layouts = scan.optJSONArray("layouts");
             for (int i = 0; layouts != null && i < layouts.length(); i++) {
                 JSONObject layout = layouts.optJSONObject(i);
                 if (layout == null) continue;
-                controls.pair(layout.optString("root"), s(R.string.cgroup_layout, yesNo(layout, "active"), yesNo(layout, "calibrated")));
+                controls.pair(layout.optString("root"), s(R.string.cgroup_layout, yesNo(layout, "active"), yesNo(layout, "calibrated"))
+                        + (layout.has("usableUidCount") ? "\n" + s(R.string.cgroup_layout_coverage, layout.optInt("usableUidCount"),
+                        yesNo(layout, "freshCoverageThisSample")) : ""));
                 JSONArray rows = layout.optJSONArray("controls");
                 for (int n = 0; rows != null && n < rows.length(); n++) if (rows.optJSONObject(n) != null) controls.mono(probe(rows.optJSONObject(n)));
             }
             JSONObject catalog = scan.optJSONObject("uidCatalog");
             if (catalog != null) {
                 controls.pair(s(R.string.cgroup_catalog), s(R.string.cgroup_catalog_value, catalog.optInt("uidCount"), yesNo(catalog, "complete")));
+                if (catalog.has("scanTotal")) {
+                    controls.pair(s(R.string.cgroup_progress), s(R.string.cgroup_progress_value,
+                            catalog.optLong("scanCompleted"), catalog.optLong("scanTotal")));
+                    flag(controls, R.string.cgroup_revalidated, catalog, "validatedThisSample");
+                    flag(controls, R.string.cgroup_refreshing, catalog, "refreshing");
+                }
                 controls.pair(s(R.string.cgroup_ranges), ranges(catalog.optJSONArray("ranges")));
                 if (catalog.has("generation")) controls.pair(s(R.string.cgroup_generation), Long.toString(catalog.optLong("generation")));
+                if (catalog.optLong("ageMs", -1) >= 0) controls.pair(s(R.string.cgroup_catalog_age), s(R.string.duration_ms, catalog.optLong("ageMs")));
             }
         }
         sheet.section(null).text(s(R.string.cgroup_explanation));

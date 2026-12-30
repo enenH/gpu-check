@@ -277,6 +277,7 @@
     <string name="sampling_status">已探测 PID %1$d · 监听 %2$d · 读取受限 %3$d</string>
     <string name="cgroup_check_unavailable">cgroup 路径探测校准不可用</string>
     <string name="cgroup_check_available">探测可用，对照校准通过</string>
+    <string name="cgroup_check_partial">cgroup 路径部分可用 · 本轮覆盖不足，暂不判定路径缺失</string>
     <string name="parse_failed">采集结果无法解析：%1$s</string>
     <string name="section_channels">检测通道</string>
     <string name="section_raw">原始数据</string>
@@ -445,8 +446,16 @@
     <string name="cgroup_controls">cgroup 路径对照</string>
     <string name="cgroup_layout">启用 %1$s · 校准有效 %2$s</string>
     <string name="cgroup_catalog">UID 目录编目</string>
-    <string name="cgroup_catalog_value">已观察 %1$d 个 · 编目完成 %2$s</string>
+    <string name="cgroup_catalog_value">已观察 %1$d 个 · 本轮覆盖完整 %2$s</string>
     <string name="cgroup_ranges">已探测 UID 范围</string>
+    <string name="cgroup_missing_detectable">本轮可判定路径缺失</string>
+    <string name="cgroup_fresh_coverage">本轮 UID 范围重新探测完整</string>
+    <string name="cgroup_layout_coverage">本轮可观察 UID %1$d 个 · 本轮完整覆盖 %2$s</string>
+    <string name="cgroup_progress">UID 发现进度</string>
+    <string name="cgroup_progress_value">%1$d / %2$d</string>
+    <string name="cgroup_revalidated">本轮重新验证目录</string>
+    <string name="cgroup_refreshing">后台继续发现</string>
+    <string name="cgroup_catalog_age">目录发现记录年龄</string>
     <string name="cgroup_generation">编目代次</string>
-    <string name="cgroup_explanation">这里只核对参考命名的 UID/PID 目录；路径未匹配不等于没有内核 cgroup 归属。该线索独立于 CPU，不能据此认定 root 身份或 GPU 使用。</string>
+    <string name="cgroup_explanation">这里只核对参考命名的 UID/PID 目录；路径未匹配不等于没有内核 cgroup 归属。缓存与跨轮发现仅提供候选目录，未完成本轮覆盖时不确认缺失。该线索独立于 CPU，不能据此认定 root 身份或 GPU 使用。</string>
 </resources>

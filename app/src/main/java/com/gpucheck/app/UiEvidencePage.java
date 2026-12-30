@@ -93,7 +93,8 @@ final class UiEvidencePage extends UiPage {
         UiKit.bind(sampling, sample ? string(R.string.sampling_status, report.scanned, report.monitored, report.denied) : "—");
         Boolean calibrated = report.cgroupCalibrated();
         UiKit.bind(calibration, !sample ? "—" : string(calibrated == null ? R.string.channel_unavailable
-                : calibrated ? R.string.cgroup_check_available : R.string.cgroup_check_unavailable));
+                : !calibrated ? R.string.cgroup_check_unavailable
+                : report.cgroupPartial() ? R.string.cgroup_check_partial : R.string.cgroup_check_available));
         String notes = report.phase == UiReport.Phase.FAILED ? report.error
                 : report.phase == UiReport.Phase.MALFORMED ? string(R.string.parse_failed, report.error) : words.limits(report);
         UiKit.bindOptional(limits, notes);
