@@ -40,6 +40,7 @@ public final class MonitorService extends Service {
     private volatile OverlayMonitor overlayMonitor;
     private volatile OemProcessMonitor oemProcessMonitor;
     private volatile GpuExecMonitor gpuExecMonitor;
+    private volatile GuardMonitor guardMonitor;
     private volatile int generation;
     private volatile long lastOutputAt;
     private volatile boolean receivedSample;
@@ -89,6 +90,8 @@ public final class MonitorService extends Service {
         overlayMonitor = sessionOverlay;
         OemProcessMonitor sessionProcesses = new OemProcessMonitor(this);
         oemProcessMonitor = sessionProcesses;
+        GuardMonitor sessionGuard = new GuardMonitor(this);
+        guardMonitor = sessionGuard;
         gpuExecMonitor = new GpuExecMonitor(() -> queueFrequencyPublication(token));
         try {
             JSONObject initial = new JSONObject();
@@ -99,6 +102,7 @@ public final class MonitorService extends Service {
                     .put("processes", new JSONArray())
                     .put("overlay", sessionOverlay.snapshot())
                     .put("oemProcesses", sessionProcesses.snapshot())
+                    .put("guard", sessionGuard.snapshot())
                     .put("errors", new JSONArray());
             publish(initial, token);
         } catch (Exception e) { Log.e("GpuCheck", "Initial report", e); }
@@ -167,6 +171,8 @@ public final class MonitorService extends Service {
                     if (exec != null && token == generation) exec.enrich(report);
                     OverlayMonitor overlay = overlayMonitor;
                     if (overlay != null && token == generation) report.put("overlay", overlay.snapshot());
+                    GuardMonitor guard = guardMonitor;
+                    if (guard != null && token == generation) report.put("guard", guard.snapshot());
                     publish(report, token);
                     if (raw.optBoolean("root")) throw new IllegalStateException("采集器意外拥有 root 权限，已停止；本应用仅使用普通应用权限。");
                 }
@@ -239,6 +245,9 @@ public final class MonitorService extends Service {
         OemProcessMonitor oem = oemProcessMonitor;
         oemProcessMonitor = null;
         if (oem != null) oem.close();
+        GuardMonitor guard = guardMonitor;
+        guardMonitor = null;
+        if (guard != null) guard.close();
         GpuExecMonitor exec = gpuExecMonitor;
         gpuExecMonitor = null;
         if (exec != null) exec.close();

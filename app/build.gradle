@@ -15,8 +15,8 @@ android {
         applicationId 'com.gpucheck.app'
         minSdk 26
         targetSdk 35
-        versionCode 20
-        versionName '1.8.0'
+        versionCode 21
+        versionName '1.9.0'
         testInstrumentationRunner project.findProperty('gpuCheckTestRunner') ?: 'com.gpucheck.app.SelfGpuInstrumentation'
         ndk { abiFilters 'arm64-v8a' }
     }
@@ -25,7 +25,7 @@ android {
         targetCompatibility JavaVersion.VERSION_11
     }
     sourceSets.main.jniLibs.srcDirs = [layout.buildDirectory.dir('generated/probeJni')]
-    packaging { jniLibs { useLegacyPackaging = true; keepDebugSymbols += '**/libgpu_probe.so' } }
+    packaging { jniLibs { useLegacyPackaging = true; keepDebugSymbols += ['**/libgpu_probe.so', '**/libguard_kernel.so', '**/libguard_process.so'] } }
     buildTypes {
         release { minifyEnabled false }
     }
@@ -106,4 +106,23 @@ tasks.register('compileGpuExec', Exec) {
     }
 }
 
-tasks.named('preBuild').configure { dependsOn 'compileProbe', 'compileSelfGpu', 'compileLayerBinder', 'compileGpuExec' }
+// Guard collectors: kernel/process are standalone executables, self runs in the App process through JNI.
+def guardTasks = [[name: 'Kernel', executable: true], [name: 'Process', executable: true], [name: 'Self', executable: false]].collect { spec ->
+    def baseName = 'guard_' + spec.name.toLowerCase(Locale.ROOT)
+    def guardOutput = layout.buildDirectory.file("generated/probeJni/arm64-v8a/lib${baseName}.so")
+    tasks.register('compileGuard' + spec.name, Exec) {
+        def source = rootProject.file("native/${baseName}.cpp")
+        inputs.property('ndkVersion', android.ndkVersion)
+        inputs.files(fileTree(rootProject.file('native')) { include 'guard_*.h', "${baseName}.cpp" })
+        outputs.file(guardOutput)
+        doFirst {
+            def output = guardOutput.get().asFile
+            output.parentFile.mkdirs()
+            commandLine([nativeCompiler().absolutePath, '--target=aarch64-linux-android26', '-std=c++17', '-O2', '-Wall', '-Wextra', '-Werror'] +
+                    (spec.executable ? ['-fPIE', '-pie'] : ['-fPIC', '-shared']) +
+                    ['-static-libstdc++', '-Wl,-z,max-page-size=16384', '-Wl,--no-undefined', source.absolutePath, '-ldl', '-o', output.absolutePath])
+        }
+    }
+}
+
+tasks.named('preBuild').configure { dependsOn 'compileProbe', 'compileSelfGpu', 'compileLayerBinder', 'compileGpuExec', guardTasks }

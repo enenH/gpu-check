@@ -1,7 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Light palette. values-night/colors.xml holds the dark counterpart; both keep text at 4.5:1 or better. -->
 <resources>
-    <color name="app_background">#080C13</color>
-    <color name="app_accent">#D6F58B</color>
-    <color name="app_text">#F3F5F7</color>
-    <color name="app_text_secondary">#9BA9BB</color>
+    <color name="ui_background">#F1F3F5</color>
+    <color name="ui_surface">#FFFFFF</color>
+    <color name="ui_sunken">#E6EAED</color>
+    <color name="ui_line">#D6DCE1</color>
+    <color name="ui_line_strong">#7A8691</color>
+    <color name="ui_ink">#12181E</color>
+    <color name="ui_ink_secondary">#4D5964</color>
+    <color name="ui_accent">#0E5A82</color>
+    <color name="ui_on_accent">#FFFFFF</color>
+    <color name="ui_danger">#B3261E</color>
+    <color name="ui_danger_surface">#FCEDEB</color>
+    <color name="ui_warning">#7F4C00</color>
+    <color name="ui_warning_surface">#FAF1DF</color>
+    <color name="ui_ripple">#1F0E5A82</color>
+    <color name="ui_icon_background">#0E5A82</color>
 </resources>

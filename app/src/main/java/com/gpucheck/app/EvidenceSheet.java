@@ -3,12 +3,13 @@ package com.gpucheck.app;
 import android.app.Activity;
 import android.app.Application;
 import android.app.Dialog;
-import android.graphics.Color;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.StateListDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.Layout;
@@ -16,298 +17,393 @@ import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.WindowMetrics;
+import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.ListView;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
-/** A selectable, bounded evidence panel that never outlives its owning activity. */
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/** Bottom panel with the evidence behind one line of the report. It never outlives its Activity's session. */
 final class EvidenceSheet {
-    private static final int SURFACE = Color.rgb(16, 25, 36);
-    private static final int BORDER = Color.rgb(38, 50, 66);
-    private static final int TEXT = Color.rgb(243, 245, 247);
-    private static final int MUTED = Color.rgb(155, 169, 187);
-    private static final int ACCENT = Color.rgb(214, 245, 139);
+    /** Text up to this size is one selectable view; longer JSON is a recycled list of line blocks. */
+    private static final int SELECTABLE_CHARS = 24_000;
+    /** A clipboard transfer is one Binder transaction of about 1 MB, two bytes per character. */
+    private static final int COPY_CHARS = 380_000;
+    private static final int LINES_PER_BLOCK = 24;
+    private static final ExecutorService FORMATTER = Executors.newSingleThreadExecutor(task -> {
+        Thread thread = new Thread(task, "ui-evidence"); thread.setDaemon(true); return thread;
+    });
 
     private EvidenceSheet() { }
 
-    static void show(Activity activity, String title, String subtitle, CharSequence content,
-            boolean monospace, String secondaryLabel, Runnable secondaryAction) {
-        if (!canShow(activity)) return;
+    /** What a sheet shows, built by {@link UiDetails} from one report. */
+    static final class Content {
+        final String title, subtitle;
+        final List<Section> sections = new ArrayList<>();
+        Object raw;
 
-        Dialog dialog = new Dialog(activity, android.R.style.Theme_Material_Dialog_NoActionBar);
-        dialog.setOwnerActivity(activity);
-        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        dialog.setCancelable(true);
-        dialog.setCanceledOnTouchOutside(true);
+        Content(String title, String subtitle) { this.title = title; this.subtitle = subtitle; }
 
-        BoundedColumn sheet = new BoundedColumn(activity);
-        sheet.setOrientation(LinearLayout.VERTICAL);
-        sheet.setBackground(panelBackground(activity));
-        if (Build.VERSION.SDK_INT >= 28) sheet.setAccessibilityPaneTitle(title);
-
-        View handle = new View(activity);
-        handle.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        handle.setBackground(shape(activity, BORDER, BORDER, 2));
-        LinearLayout.LayoutParams handleParams = new LinearLayout.LayoutParams(dp(activity, 34), dp(activity, 4));
-        handleParams.gravity = Gravity.CENTER_HORIZONTAL;
-        handleParams.topMargin = dp(activity, 12);
-        handleParams.bottomMargin = dp(activity, 14);
-        sheet.addView(handle, handleParams);
-
-        // The heading scrolls with the evidence, so large fonts and landscape screens
-        // cannot squeeze the actual evidence out between a fixed header and footer.
-        ScrollView scroll = new ScrollView(activity);
-        scroll.setFillViewport(false);
-        scroll.setClipToPadding(false);
-        scroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
-        scroll.setVerticalScrollBarEnabled(true);
-        LinearLayout body = new LinearLayout(activity);
-        body.setOrientation(LinearLayout.VERTICAL);
-        body.setPadding(dp(activity, 22), dp(activity, 2), dp(activity, 22), dp(activity, 20));
-        scroll.addView(body, new ScrollView.LayoutParams(-1, -2));
-
-        TextView eyebrow = text(activity, "EVIDENCE / 原始依据", 10, ACCENT, true);
-        eyebrow.setLetterSpacing(0.12f);
-        body.addView(eyebrow);
-        TextView heading = text(activity, title == null ? "检测依据" : title, 23, TEXT, true);
-        if (Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
-        add(body, heading, activity, 10);
-        if (subtitle != null && !subtitle.trim().isEmpty()) {
-            TextView description = text(activity, subtitle, 12, MUTED, false);
-            description.setLineSpacing(dp(activity, 3), 1f);
-            add(body, description, activity, 8);
+        Section section(String heading) {
+            Section section = new Section(heading);
+            sections.add(section);
+            return section;
         }
-        View divider = new View(activity);
-        divider.setBackgroundColor(BORDER);
-        LinearLayout.LayoutParams dividerParams = new LinearLayout.LayoutParams(-1, dp(activity, 1));
-        dividerParams.topMargin = dp(activity, 18);
-        dividerParams.bottomMargin = dp(activity, 18);
-        body.addView(divider, dividerParams);
+        /** JSONObject or JSONArray offered in full behind the "raw record" button. */
+        Content raw(Object json) { raw = json; return this; }
+    }
 
-        TextView evidence = text(activity, content == null ? "暂无可用依据。" : content, 13, TEXT, false);
-        evidence.setTextIsSelectable(true);
-        evidence.setLineSpacing(dp(activity, 4), 1f);
-        evidence.setHorizontallyScrolling(false);
-        if (monospace) {
-            evidence.setTypeface(Typeface.MONOSPACE);
-            evidence.setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE);
-        }
-        body.addView(evidence, new LinearLayout.LayoutParams(-1, -2));
-        sheet.addView(scroll, new LinearLayout.LayoutParams(-1, -2, 1f));
+    static final class Section {
+        final String heading;
+        final List<Item> items = new ArrayList<>();
 
-        LinearLayout actions = new LinearLayout(activity);
-        actions.setOrientation(LinearLayout.HORIZONTAL);
-        actions.setGravity(Gravity.CENTER_VERTICAL);
-        actions.setPadding(dp(activity, 18), dp(activity, 12), dp(activity, 18), dp(activity, 16));
-        if (secondaryAction != null && secondaryLabel != null && !secondaryLabel.trim().isEmpty()) {
-            Button secondary = action(activity, secondaryLabel, false);
-            secondary.setOnClickListener(v -> {
-                dismiss(dialog);
-                if (!canShow(activity)) return;
-                try {
-                    secondaryAction.run();
-                } catch (RuntimeException error) {
-                    Log.w("GpuCheck", "Cannot open secondary evidence panel", error);
-                }
-            });
-            LinearLayout.LayoutParams secondaryParams = new LinearLayout.LayoutParams(0, -2, 1f);
-            secondaryParams.setMarginEnd(dp(activity, 10));
-            actions.addView(secondary, secondaryParams);
-        }
-        Button close = action(activity, "关闭", true);
-        close.setOnClickListener(v -> dismiss(dialog));
-        actions.addView(close, new LinearLayout.LayoutParams(0, -2, 1f));
-        sheet.addView(actions, new LinearLayout.LayoutParams(-1, -2));
-        dialog.setContentView(sheet);
+        Section(String heading) { this.heading = heading; }
+        Section text(CharSequence value) { items.add(new Item(null, value, 0, false)); return this; }
+        Section text(CharSequence value, int color) { items.add(new Item(null, value, color, false)); return this; }
+        Section mono(CharSequence value) { items.add(new Item(null, value, 0, true)); return this; }
+        Section pair(String label, CharSequence value) { items.add(new Item(label, value, 0, false)); return this; }
+        Section pair(String label, CharSequence value, int color) { items.add(new Item(label, value, color, false)); return this; }
+    }
 
-        Window window = dialog.getWindow();
-        if (window == null) return;
-        window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-        window.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        window.setDimAmount(0.64f);
-        window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-        window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN
-                | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS);
-        window.setWindowAnimations(0);
-        window.setNavigationBarColor(SURFACE);
-        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(true);
-        if (Build.VERSION.SDK_INT >= 28) {
-            WindowManager.LayoutParams attributes = window.getAttributes();
-            attributes.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER;
-            window.setAttributes(attributes);
-        }
-        // A floating, system-fitted window owns the bar padding. Constrain its size
-        // to the safe Activity viewport rather than adding the same insets twice.
-        sheet.setOnApplyWindowInsetsListener((view, insets) -> {
-            sizeToViewport(activity, window, sheet);
-            return insets;
-        });
-
-        Application application = activity.getApplication();
-        Application.ActivityLifecycleCallbacks lifecycle = new Application.ActivityLifecycleCallbacks() {
-            @Override public void onActivityCreated(Activity owner, Bundle state) { }
-            @Override public void onActivityStarted(Activity owner) { }
-            @Override public void onActivityResumed(Activity owner) { }
-            @Override public void onActivityPaused(Activity owner) { }
-            @Override public void onActivityStopped(Activity owner) {
-                // The monitor clears its session when the screen is left; evidence must
-                // not survive in a dialog and appear to be a fresh result on return.
-                if (owner == activity) dismiss(dialog);
-            }
-            @Override public void onActivitySaveInstanceState(Activity owner, Bundle state) { }
-            @Override public void onActivityDestroyed(Activity owner) {
-                if (owner == activity) {
-                    // A window removed by Android may not dispatch onDismiss.
-                    application.unregisterActivityLifecycleCallbacks(this);
-                    sheet.setOnApplyWindowInsetsListener(null);
-                    dismiss(dialog);
-                }
-            }
-        };
-        dialog.setOnDismissListener(ignored -> {
-            sheet.setOnApplyWindowInsetsListener(null);
-            application.unregisterActivityLifecycleCallbacks(lifecycle);
-        });
-        application.registerActivityLifecycleCallbacks(lifecycle);
-        try {
-            if (!canShow(activity)) {
-                application.unregisterActivityLifecycleCallbacks(lifecycle);
-                return;
-            }
-            sizeToViewport(activity, window, sheet);
-            dialog.show();
-            window.getDecorView().setPadding(0, 0, 0, 0);
-            sizeToViewport(activity, window, sheet);
-            sheet.requestApplyInsets();
-        } catch (RuntimeException error) {
-            application.unregisterActivityLifecycleCallbacks(lifecycle);
-            dismiss(dialog);
-            Log.w("GpuCheck", "Cannot display evidence panel", error);
+    private static final class Item {
+        final String label;
+        final CharSequence value;
+        final int color;
+        final boolean mono;
+        Item(String label, CharSequence value, int color, boolean mono) {
+            this.label = label; this.value = value; this.color = color; this.mono = mono;
         }
     }
 
-    private static void sizeToViewport(Activity activity, Window window, BoundedColumn sheet) {
-        DisplayMetrics display = activity.getResources().getDisplayMetrics();
-        int width = display.widthPixels;
-        int height = display.heightPixels;
-        if (Build.VERSION.SDK_INT >= 30) {
-            WindowMetrics metrics = activity.getWindowManager().getCurrentWindowMetrics();
-            Rect bounds = metrics.getBounds();
-            android.graphics.Insets bars = metrics.getWindowInsets().getInsetsIgnoringVisibility(
-                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-            width = bounds.width() - bars.left - bars.right;
-            height = bounds.height() - bars.top - bars.bottom;
-        } else {
-            Rect visible = new Rect();
-            activity.getWindow().getDecorView().getWindowVisibleDisplayFrame(visible);
-            if (!visible.isEmpty()) {
-                width = visible.width();
-                height = visible.height();
+    static Dialog show(Activity activity, Content content) {
+        if (!canShow(activity)) return null;
+        UiKit kit = new UiKit(activity);
+        Panel panel = new Panel(activity, kit, content.title);
+        ScrollView scroll = new ScrollView(activity);
+        scroll.addView(body(kit, content), new ScrollView.LayoutParams(-1, -2));
+        panel.sheet.addView(scroll, new LinearLayout.LayoutParams(-1, -2, 1));
+        if (content.raw != null) panel.action(activity.getString(R.string.sheet_raw), false, () -> {
+            dismiss(panel.dialog);
+            showRaw(activity, content);
+        });
+        panel.action(activity.getString(R.string.sheet_close), true, () -> dismiss(panel.dialog));
+        return panel.show();
+    }
+
+    private static void showRaw(Activity activity, Content content) {
+        if (!canShow(activity)) return;
+        UiKit kit = new UiKit(activity);
+        Panel panel = new Panel(activity, kit, content.title);
+        LinearLayout heading = kit.column();
+        heading.setPadding(kit.dp(20), kit.dp(4), kit.dp(20), kit.dp(12));
+        TextView title = kit.heading(content.title, UiTheme.HEADING);
+        title.setMaxLines(2);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        heading.addView(title);
+        TextView note = kit.text(activity.getString(R.string.sheet_raw_loading), UiTheme.CAPTION, kit.theme.inkSecondary);
+        UiKit.add(heading, note, kit.dp(5));
+        panel.sheet.addView(heading);
+        panel.sheet.addView(kit.hairline());
+        android.widget.FrameLayout holder = new android.widget.FrameLayout(activity);
+        panel.sheet.addView(holder, new LinearLayout.LayoutParams(-1, -2, 1));
+        Button copy = panel.action(activity.getString(R.string.sheet_copy), false, null);
+        copy.setEnabled(false);
+        panel.action(activity.getString(R.string.sheet_close), true, () -> dismiss(panel.dialog));
+        if (panel.show() == null) return;
+        FORMATTER.execute(() -> {
+            String text = pretty(content.raw);
+            List<String> blocks = text.length() > SELECTABLE_CHARS ? blocks(text) : null;
+            holder.post(() -> {
+                if (!panel.dialog.isShowing()) return;
+                note.setText(activity.getString(blocks == null ? R.string.sheet_raw_note : R.string.sheet_raw_note_long, text.length()));
+                holder.addView(blocks == null ? selectable(kit, text) : list(kit, blocks));
+                if (text.length() > COPY_CHARS) copy.setVisibility(View.GONE);
+                else {
+                    copy.setEnabled(true);
+                    copy.setOnClickListener(view -> copy(activity, content.title, text));
+                }
+            });
+        });
+    }
+
+    private static View body(UiKit kit, Content content) {
+        UiTheme theme = kit.theme;
+        LinearLayout body = kit.column();
+        body.setPadding(kit.dp(20), kit.dp(4), kit.dp(20), kit.dp(20));
+        body.addView(kit.heading(content.title, 20));
+        if (content.subtitle != null && !content.subtitle.isEmpty())
+            UiKit.add(body, kit.text(content.subtitle, UiTheme.DETAIL, theme.inkSecondary), kit.dp(7));
+        for (Section section : content.sections) {
+            if (section.items.isEmpty()) continue;
+            LinearLayout.LayoutParams rule = new LinearLayout.LayoutParams(-1, Math.max(1, kit.dp(1)));
+            rule.topMargin = kit.dp(18);
+            body.addView(kit.hairline(), rule);
+            if (section.heading != null) {
+                TextView heading = kit.heading(section.heading, UiTheme.DETAIL);
+                heading.setTextColor(theme.inkSecondary);
+                UiKit.add(body, heading, kit.dp(14));
+            }
+            boolean first = section.heading == null;
+            for (Item item : section.items) {
+                int gap = kit.dp(first ? 14 : item.label == null ? 10 : 8);
+                first = false;
+                if (item.label == null) UiKit.add(body, value(kit, item), gap);
+                else UiKit.add(body, pair(kit, item), gap);
             }
         }
-        int panelWidth = Math.max(1, Math.min(dp(activity, 720), width));
-        sheet.setMaximumHeight(Math.max(1, Math.round(height * 0.86f)));
-        WindowManager.LayoutParams attributes = window.getAttributes();
-        if (attributes.width != panelWidth || attributes.height != WindowManager.LayoutParams.WRAP_CONTENT) {
-            window.setLayout(panelWidth, WindowManager.LayoutParams.WRAP_CONTENT);
+        return body;
+    }
+
+    private static View pair(UiKit kit, Item item) {
+        TextView label = kit.text(item.label, UiTheme.DETAIL, kit.theme.inkSecondary);
+        TextView value = value(kit, item);
+        LinearLayout row = kit.theme.stacked ? kit.column() : kit.row();
+        row.setGravity(Gravity.TOP);
+        if (kit.theme.stacked) {
+            row.addView(label);
+            UiKit.add(row, value, kit.dp(2));
+        } else {
+            LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(0, -2, 38);
+            labelParams.setMarginEnd(kit.dp(UiTheme.M));
+            row.addView(label, labelParams);
+            row.addView(value, new LinearLayout.LayoutParams(0, -2, 62));
         }
+        return row;
+    }
+
+    private static TextView value(UiKit kit, Item item) {
+        TextView view = kit.text(item.value, item.mono ? UiTheme.CAPTION : UiTheme.DETAIL + (item.label == null ? 1 : 0),
+                item.color == 0 ? kit.theme.ink : item.color);
+        view.setTextIsSelectable(true);
+        if (item.mono) mono(view);
+        return view;
+    }
+
+    @android.annotation.SuppressLint("WrongConstant") // Layout and LineBreaker define the same value; LineBreaker needs API 29.
+    private static void mono(TextView view) {
+        view.setTypeface(Typeface.MONOSPACE);
+        view.setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE);
+        view.setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE);
+    }
+
+    private static View selectable(UiKit kit, String text) {
+        ScrollView scroll = new ScrollView(kit.context);
+        TextView view = kit.text(text, UiTheme.CAPTION, kit.theme.ink);
+        mono(view);
+        view.setTextIsSelectable(true);
+        view.setPadding(kit.dp(20), kit.dp(14), kit.dp(20), kit.dp(20));
+        scroll.addView(view, new ScrollView.LayoutParams(-1, -2));
+        return scroll;
+    }
+
+    private static View list(UiKit kit, List<String> blocks) {
+        ListView list = new ListView(kit.context);
+        list.setDivider(null);
+        list.setSelector(new ColorDrawable(0));
+        list.setClipToPadding(false);
+        list.setPadding(0, kit.dp(14), 0, kit.dp(20));
+        list.setFastScrollEnabled(true);
+        list.setAdapter(new BaseAdapter() {
+            @Override public int getCount() { return blocks.size(); }
+            @Override public Object getItem(int position) { return blocks.get(position); }
+            @Override public long getItemId(int position) { return position; }
+            @Override public boolean areAllItemsEnabled() { return false; }
+            @Override public boolean isEnabled(int position) { return false; }
+            @Override public View getView(int position, View reuse, ViewGroup parent) {
+                TextView view = (TextView) reuse;
+                if (view == null) {
+                    view = kit.text("", UiTheme.CAPTION, kit.theme.ink);
+                    mono(view);
+                    view.setPadding(kit.dp(20), 0, kit.dp(20), 0);
+                }
+                view.setText(blocks.get(position));
+                return view;
+            }
+        });
+        return list;
+    }
+
+    private static String pretty(Object json) {
+        try {
+            String text = json instanceof JSONObject ? ((JSONObject) json).toString(2)
+                    : json instanceof JSONArray ? ((JSONArray) json).toString(2) : String.valueOf(json);
+            return text.replace("\\/", "/");
+        } catch (JSONException error) { return String.valueOf(json); }
+    }
+
+    private static List<String> blocks(String text) {
+        List<String> blocks = new ArrayList<>();
+        int start = 0, lines = 0;
+        for (int i = 0; i < text.length(); i++) {
+            // Very long single values are split too, so one row never measures an unbounded paragraph.
+            if (text.charAt(i) == '\n') lines++;
+            if (lines == LINES_PER_BLOCK || i - start > 4000 && text.charAt(i) == '\n') {
+                blocks.add(text.substring(start, i));
+                start = i + 1; lines = 0;
+            }
+        }
+        if (start < text.length()) blocks.add(text.substring(start));
+        return blocks;
+    }
+
+    private static void copy(Activity activity, String title, String text) {
+        int message = R.string.sheet_copied;
+        try {
+            activity.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText(title, text));
+        } catch (RuntimeException error) {
+            Log.w("GpuCheck", "Cannot copy evidence", error);
+            message = R.string.sheet_copy_failed;
+        }
+        // Android 13 and later confirm a successful copy themselves.
+        if (Build.VERSION.SDK_INT < 33 || message != R.string.sheet_copied)
+            Toast.makeText(activity, message, Toast.LENGTH_SHORT).show();
     }
 
     private static boolean canShow(Activity activity) {
         return activity != null && !activity.isFinishing() && !activity.isDestroyed();
     }
 
-    private static void dismiss(Dialog dialog) {
-        try {
-            dialog.dismiss();
-        } catch (IllegalArgumentException error) {
-            // The activity's window may already have been removed during teardown.
-            Log.w("GpuCheck", "Evidence window already removed", error);
+    static void dismiss(Dialog dialog) {
+        try { dialog.dismiss(); }
+        catch (IllegalArgumentException error) { Log.w("GpuCheck", "Evidence window already removed", error); }
+    }
+
+    /** Dialog window, sizing and lifecycle shared by the formatted and the raw view. */
+    private static final class Panel {
+        final Activity activity;
+        final UiKit kit;
+        final Dialog dialog;
+        final BoundedColumn sheet;
+        private final LinearLayout actions;
+
+        Panel(Activity activity, UiKit kit, String title) {
+            this.activity = activity;
+            this.kit = kit;
+            dialog = new Dialog(activity, R.style.EvidenceSheet);
+            dialog.setOwnerActivity(activity);
+            dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+            dialog.setCanceledOnTouchOutside(true);
+            sheet = new BoundedColumn(activity);
+            sheet.setOrientation(LinearLayout.VERTICAL);
+            GradientDrawable paper = new GradientDrawable();
+            paper.setColor(kit.theme.surface);
+            float radius = kit.dp(12);
+            paper.setCornerRadii(new float[]{radius, radius, radius, radius, 0, 0, 0, 0});
+            paper.setStroke(Math.max(1, kit.dp(1)), kit.theme.line);
+            sheet.setBackground(paper);
+            sheet.setPadding(0, kit.dp(18), 0, 0);
+            if (Build.VERSION.SDK_INT >= 28) sheet.setAccessibilityPaneTitle(title);
+            actions = kit.row();
+            actions.setPadding(kit.dp(20), kit.dp(10), kit.dp(20), kit.dp(12));
         }
-    }
 
-    private static TextView text(Activity activity, CharSequence value, int size, int color, boolean bold) {
-        TextView view = new TextView(activity);
-        view.setText(value);
-        view.setTextSize(size);
-        view.setTextColor(color);
-        view.setFontFeatureSettings("tnum");
-        if (bold) view.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        return view;
-    }
+        Button action(String label, boolean filled, Runnable work) {
+            Button button = kit.button(label);
+            kit.styleButton(button, filled);
+            if (work != null) button.setOnClickListener(ignored -> work.run());
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1);
+            if (actions.getChildCount() > 0) params.setMarginStart(kit.dp(10));
+            actions.addView(button, params);
+            return button;
+        }
 
-    private static Button action(Activity activity, String label, boolean primary) {
-        Button button = new Button(activity);
-        button.setText(label);
-        button.setTextSize(14);
-        button.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        button.setTextColor(primary ? SURFACE : TEXT);
-        button.setAllCaps(false);
-        button.setSingleLine(false);
-        button.setMinWidth(0);
-        button.setMinimumWidth(0);
-        button.setMinHeight(dp(activity, 48));
-        button.setMinimumHeight(dp(activity, 48));
-        button.setPadding(dp(activity, 12), dp(activity, 12), dp(activity, 12), dp(activity, 12));
-        button.setStateListAnimator(null);
-        StateListDrawable states = new StateListDrawable();
-        states.addState(new int[]{android.R.attr.state_pressed}, shape(activity,
-                primary ? Color.rgb(194, 225, 119) : BORDER, primary ? ACCENT : MUTED, 12));
-        states.addState(new int[]{android.R.attr.state_focused}, shape(activity,
-                primary ? ACCENT : SURFACE, ACCENT, 12));
-        states.addState(new int[]{}, shape(activity, primary ? ACCENT : SURFACE,
-                primary ? ACCENT : BORDER, 12));
-        button.setBackground(states);
-        return button;
-    }
+        Dialog show() {
+            sheet.addView(kit.hairline());
+            sheet.addView(actions, new LinearLayout.LayoutParams(-1, -2));
+            dialog.setContentView(sheet);
+            Window window = dialog.getWindow();
+            if (window == null) return null;
+            window.setBackgroundDrawable(new ColorDrawable(0));
+            window.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            window.setDimAmount(0.5f);
+            window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            window.setWindowAnimations(0);
+            window.setNavigationBarColor(kit.theme.surface);
+            if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(true);
+            if (Build.VERSION.SDK_INT >= 28) {
+                WindowManager.LayoutParams attributes = window.getAttributes();
+                attributes.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER;
+                window.setAttributes(attributes);
+            }
+            sheet.setOnApplyWindowInsetsListener((view, insets) -> { fit(window); return insets; });
+            Application application = activity.getApplication();
+            Application.ActivityLifecycleCallbacks lifecycle = new Application.ActivityLifecycleCallbacks() {
+                @Override public void onActivityCreated(Activity owner, Bundle state) { }
+                @Override public void onActivityStarted(Activity owner) { }
+                @Override public void onActivityResumed(Activity owner) { }
+                @Override public void onActivityPaused(Activity owner) { }
+                // Leaving the screen clears the session; a sheet must not return as if it were current.
+                @Override public void onActivityStopped(Activity owner) { if (owner == activity) dismiss(dialog); }
+                @Override public void onActivitySaveInstanceState(Activity owner, Bundle state) { }
+                @Override public void onActivityDestroyed(Activity owner) {
+                    if (owner != activity) return;
+                    application.unregisterActivityLifecycleCallbacks(this);
+                    dismiss(dialog);
+                }
+            };
+            dialog.setOnDismissListener(ignored -> application.unregisterActivityLifecycleCallbacks(lifecycle));
+            application.registerActivityLifecycleCallbacks(lifecycle);
+            try {
+                fit(window);
+                dialog.show();
+                window.getDecorView().setPadding(0, 0, 0, 0);
+                fit(window);
+                return dialog;
+            } catch (RuntimeException error) {
+                application.unregisterActivityLifecycleCallbacks(lifecycle);
+                dismiss(dialog);
+                Log.w("GpuCheck", "Cannot display evidence panel", error);
+                return null;
+            }
+        }
 
-    private static GradientDrawable panelBackground(Activity activity) {
-        GradientDrawable shape = shape(activity, SURFACE, BORDER, 0);
-        float radius = dp(activity, 24);
-        shape.setCornerRadii(new float[]{radius, radius, radius, radius, 0, 0, 0, 0});
-        return shape;
-    }
-
-    private static GradientDrawable shape(Activity activity, int fill, int stroke, int radius) {
-        GradientDrawable background = new GradientDrawable();
-        background.setColor(fill);
-        background.setCornerRadius(dp(activity, radius));
-        background.setStroke(dp(activity, 1), stroke);
-        return background;
-    }
-
-    private static void add(LinearLayout parent, View child, Activity activity, int top) {
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
-        params.topMargin = dp(activity, top);
-        parent.addView(child, params);
-    }
-
-    private static int dp(Activity activity, float value) {
-        return Math.round(value * activity.getResources().getDisplayMetrics().density);
+        /** The floating window already avoids the bars; only its size has to respect the safe area. */
+        private void fit(Window window) {
+            DisplayMetrics display = activity.getResources().getDisplayMetrics();
+            int width = display.widthPixels, height = display.heightPixels;
+            if (Build.VERSION.SDK_INT >= 30) {
+                WindowMetrics metrics = activity.getWindowManager().getCurrentWindowMetrics();
+                Rect bounds = metrics.getBounds();
+                android.graphics.Insets bars = metrics.getWindowInsets().getInsetsIgnoringVisibility(
+                        WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                width = bounds.width() - bars.left - bars.right;
+                height = bounds.height() - bars.top - bars.bottom;
+            } else {
+                Rect visible = new Rect();
+                activity.getWindow().getDecorView().getWindowVisibleDisplayFrame(visible);
+                if (!visible.isEmpty()) { width = visible.width(); height = visible.height(); }
+            }
+            sheet.limit(Math.max(1, Math.round(height * 0.88f)));
+            int panelWidth = Math.max(1, Math.min(kit.dp(680), width));
+            WindowManager.LayoutParams attributes = window.getAttributes();
+            if (attributes.width != panelWidth || attributes.height != WindowManager.LayoutParams.WRAP_CONTENT)
+                window.setLayout(panelWidth, WindowManager.LayoutParams.WRAP_CONTENT);
+        }
     }
 
     private static final class BoundedColumn extends LinearLayout {
-        private int maximumHeight = Integer.MAX_VALUE;
-
-        BoundedColumn(Activity activity) { super(activity); }
-
-        void setMaximumHeight(int height) {
-            if (height == maximumHeight) return;
-            maximumHeight = height;
-            requestLayout();
-        }
-
-        @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-            int mode = MeasureSpec.getMode(heightMeasureSpec);
-            int available = mode == MeasureSpec.UNSPECIFIED ? maximumHeight
-                    : Math.min(maximumHeight, MeasureSpec.getSize(heightMeasureSpec));
-            super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(available, MeasureSpec.AT_MOST));
+        private int limit = Integer.MAX_VALUE;
+        BoundedColumn(Context context) { super(context); }
+        void limit(int height) { if (height != limit) { limit = height; requestLayout(); } }
+        @Override protected void onMeasure(int width, int height) {
+            int available = MeasureSpec.getMode(height) == MeasureSpec.UNSPECIFIED ? limit : Math.min(limit, MeasureSpec.getSize(height));
+            super.onMeasure(width, MeasureSpec.makeMeasureSpec(available, MeasureSpec.AT_MOST));
         }
     }
 }

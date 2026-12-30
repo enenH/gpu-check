@@ -114,10 +114,10 @@ public final class OemProcessInstrumentation extends Instrumentation {
             }
             screenshot("oem-process-active.png");
             summary.put("activeUi", captureUi());
-            clickPage(1);
+            clickPage(2);
             screenshot("oem-process-processes.png");
             summary.put("processPageUi", captureUi());
-            clickPage(2);
+            clickPage(3);
             screenshot("oem-process-evidence.png");
             summary.put("evidencePageUi", captureUi());
             clickStartStop();

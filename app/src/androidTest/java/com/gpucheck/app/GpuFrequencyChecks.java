@@ -1,6 +1,5 @@
 package com.gpucheck.app;
 
-import android.graphics.Color;
 import android.os.SystemClock;
 import android.view.View;
 import android.widget.TextView;
@@ -133,7 +132,7 @@ final class GpuFrequencyChecks {
         return true;
     }
 
-    static JSONObject ui(JSONObject shown, TextView warning, long receivedAtMs, boolean active) throws Exception {
+    static JSONObject ui(JSONObject shown, TextView warning, long receivedAtMs, boolean active, int dangerColor) throws Exception {
         JSONObject global = shown == null ? null : shown.optJSONObject("globalGpu");
         JSONObject frequency = global == null ? null : global.optJSONObject("slotFrequency");
         long elapsedNow = SystemClock.elapsedRealtime(), uptimeNow = SystemClock.uptimeMillis();
@@ -161,7 +160,7 @@ final class GpuFrequencyChecks {
         if (expected) require(visible, "Fresh GPU frequency warning is not visible");
         if (visible) {
             require(valid && age <= expiry + WATCHDOG_GRACE_MS, "GPU frequency warning retained after unavailable/stale/stopped state");
-            require(warning.getCurrentTextColor() == Color.rgb(255, 119, 125), "GPU frequency warning is not red");
+            require(warning.getCurrentTextColor() == dangerColor, "GPU frequency warning is not red");
             require(text.contains("疑似后台悬浮窗") && text.contains("FPS") && text.contains("约"),
                     "GPU frequency warning is missing its estimate text");
             String rate = String.format(java.util.Locale.getDefault(), "%.1f", frequency.getDouble("peakFps"));

@@ -1,70 +1,104 @@
-# GPU CHECK · 信号指挥舱
+# GPU Check 界面说明
 
-1.8.0 增加厂商进程探测与逐进程 UID 标记。所有数字来自本次采样；风险规则与原生采集路径保持原有语义。
+界面按“检查报告”设计，首屏回答三个问题：现在有没有异常、具体是什么、结论覆盖到哪里。没有健康评分、百分比健康度或“安全”结论。
 
-## 页面结构
+## 代码结构
 
-| 页面 | 内容 | 主要操作 |
-| --- | --- | --- |
-| 总览 | 实时状态、高风险进程数、监听进程 / 按进程 GPU 证据 / 最高 CPU，图层与全局 GPU 通道 | 查看图层、GPU 频率及环境异常依据，进入进程排行 |
-| 进程 | CPU 前 10、排名、PID / UID、风险、CPU 分段条、AVC 与生命周期线索 | 打开进程详情，查看可选择复制的原始 JSON |
-| 证据 | 会话状态、更新时刻、读取限制、五路厂商进程探测、全局 GPU、多槽观察、图层名称探测 | 打开各通道的完整原始依据 |
-
-三个页面属于同一个 Activity，切换不会结束会话。开始 / 停止按钮固定在屏幕底部，各页单独保留滚动位置，屏幕旋转后恢复所选页面。
-
-跨页告警条按图层名称、环境冲突、GPU 频率、高风险进程、采样限制的顺序展示当前最优先的入口。选择入口会打开对应证据或对应页面。详情面板在离开 Activity 时关闭，避免返回时继续显示已经清空的会话。
-
-## 视觉系统
-
-| 用途 | 色值 |
+| 文件 | 职责 |
 | --- | --- |
-| 背景 | `#080C13` |
-| 面板 | `#101924` |
-| 结构线 | `#263242` |
-| 主文字 | `#F3F5F7` |
-| 次文字 | `#9BA9BB` |
-| 主操作 / 青柠 | `#D6F58B` |
-| 仪表 / 冰蓝 | `#80D8EB` |
-| 风险告警 | `#FF777D` |
-| 受限 / 待观察 | `#F6C879` |
+| `MainActivity` | 生命周期、约 250 ms 一次的轮询、启停服务、页面切换与旋转恢复 |
+| `UiReport` | 把报告 JSON 解析成不可变模型：阶段、检测组、覆盖计数、合并排序后的发现；不含界面文字 |
+| `UiText` | 模型到中文文案，全部取自 `strings.xml` |
+| `UiTheme` / `UiKit` / `UiGlyph` / `UiMeter` | 颜色与尺寸、视图工厂、状态图形、CPU 条 |
+| `UiShell` | 导航（底栏或侧栏）、常驻启停按钮、系统栏边距 |
+| `UiOverviewPage` / `UiChecksPage` / `UiProcessesPage` / `UiEvidencePage` | 四个页面 |
+| `UiDetails` / `EvidenceSheet` | 详情内容与底部面板、原始 JSON 查看 |
 
-采用系统无衬线字体与等宽数字；数字、状态和证据分层呈现。宽屏内容区限制宽度，窄屏或大字体时隐藏非必要仪表插画。按钮至少提供 48dp 操作区域。证据标题与正文一起滚动，关闭按钮固定，支持长进程名、大段 JSON 与横屏。
+## 页面
 
-`SignalRadarView` 是固定几何的状态插画，无随机数据、健康评分或持续动画；仅在状态改变时重绘。`CpuLoadView` 根据真实单核口径 CPU 百分比绘制 16 段数据条，超过 100% 时条填满而数字保留真实值；未知值保持空轨与 `—`，不会作为零占用处理。
+| 页面 | 内容 |
+| --- | --- |
+| 总览 | 结论横幅（含覆盖计数）、按级别排序的“需要关注”、各组覆盖表、实时指标、全局 GPU 与图层状态 |
+| 检测 | 四个检测组的全部检测项；按 命中 / 受限 / 全部 筛选；点开看命中项、常见误报、报告章节与证据 |
+| 进程 | CPU 前 10：PID、UID（厂商来源另行标注）、风险、AVC 域、启停关联与 cgroup 线索 |
+| 证据 | 会话信息、采样限制、各采样通道、完整原始 JSON |
 
-## 状态与生命周期
+“受限”筛选同时包含 LIMITED、UNSUPPORTED 和 ERROR。没有当前结果的检测组（检测中、失败、已过期、已停止、报告中缺失）在任何筛选下都会显示。
 
-- 启动前展示待机，建立基线期间展示等待，不把缺失的样本当成安全结论。
-- 原有高风险、root 观察、cgroup 异常、环境冲突、图层及 GPU 频率判定保持各自语义。
-- 全局 GPU 活动仍明确标记为未归属任何 PID。
-- 每张进程卡片始终显示 UID：本地读取的有效 UID 优先；只有厂商返回值时标注“厂商”；无法取得或厂商来源冲突时显示未知。
-- 厂商进程卡片显示五路可用数量及 UID 覆盖，详情提供各路线状态、候选查询范围和原始记录；厂商 UID 不自动成为有效 UID 或 root 身份证明。
-- 报告解析异常时清空旧指标、进程与通道状态，展示解析限制。
-- 停止、离开界面时清空会话；GPU 频率告警继续独立检查有效期。
-- 颜色之外保留文字状态；装饰图形不进入 TalkBack 阅读顺序。
+## 结论与排序
 
-## 构建
+发现按 告警 > 可疑 > 提示 > 信息 排序。信息级命中会列出，但不计入横幅数量。
+
+| 信号 | 级别 |
+| --- | --- |
+| 外挂悬浮窗、环境异常、高风险进程、确认使用gpu悬浮窗、疑似后台悬浮窗 | 告警（红色） |
+| 检测组 `HIT` | 按 `severity`：HIGH 告警、MEDIUM 可疑、LOW 提示、INFO 信息 |
+| 待观察 root 进程、高风险线索 | 可疑 |
+| cgroup 路径异常 | 提示。根 cgroup 中的正常进程也可能没有独立路径，真机上会命中 init 等系统进程 |
+
+没有发现时的横幅取决于覆盖情况：
+
+| 情况 | 横幅 |
+| --- | --- |
+| 四组均有结果，且至少一项完成 | 未发现异常 |
+| 部分组仍在检测或没有当前结果 | 已完成部分未发现异常 |
+| 首轮均未返回 | 正在进行首轮检测 |
+| 没有任何检测项完成 | 未取得可用结论 |
+| 报告没有 `guard` | 检测组结果缺失 |
+
+“未发现异常”始终同时显示完成、受限、不可用、失败的数量。`CLEAR` 写作“未命中”，图形是空心圆，不用对勾。未识别的检测状态按失败处理，不会当成未命中。
+
+## 会话状态
+
+| 状态 | 显示 |
+| --- | --- |
+| 待机 | 尚未开始检测，说明各组范围 |
+| 建立基线 | 正在建立基线；已返回的检测组照常显示 |
+| 会话错误 | 检测已中断，附原因，按钮回到“开始检测” |
+| 报告无法解析 | 采集结果异常，清空上一帧的全部数值、发现和进程，会话继续 |
+
+离开界面即停止会话并清空结果。旋转屏幕不停止会话，并保留所选页面、筛选和各页滚动位置。GPU 频率提示在界面侧独立检查有效期，没有新报告也会按时消失。
+
+## 视觉规则
+
+- 中性底色加一种强调色。红、琥珀只用于状态，并始终配合文字和不同形状的图形。
+- 颜色定义在 `values/colors.xml` 与 `values-night/colors.xml`，深浅色跟随系统。文字与各底色的对比度均不低于 5.4:1。
+- 触控区域至少 48dp；数字使用等宽数字；标题标记为 TalkBack 标题，装饰图形不参与朗读。
+- 字体放大到 1.3 倍以上时并排内容改为上下排列；1.5 倍以上或窗口较矮时，页面标题随内容滚动。
+- 窗口宽度达到 600dp 或高度不足 480dp 时用侧栏导航；宽度达到 720dp 时总览分两栏。矮窗口的侧栏只保留按钮，会话状态见“证据”。
+- 没有持续动画、装饰渐变或示意性数据。
+
+## 性能
+
+真实报告约 1.2 MB，每秒发布多次。`MainActivity` 只在报告对象变化时解析，解析在单独线程完成，已结束会话的结果会被丢弃。页面复用行视图，只更新变化的文字，内容不变时不触发布局。
+
+CPH2415 上用一份 128 万字符的真实报告实测：解析约 67–95 ms（后台线程），四页绑定约 1–3 ms（主线程）。
+
+## 测试约定
+
+其他测试通过反射使用 `MainActivity` 的以下成员，改名会使它们失败：
+
+`currentReport`、`processList`、`startButton`、`pageTabs`、`selectedPage`、`refreshActive`、`oemProcessStatus`、`environmentCard`、`environmentSummary`、`RED`、`updateEnvironmentStatus()`、`renderProcesses()`、`processUidLabel()`、`cpuLeaders()`、`MAX_DISPLAYED_PROCESSES`。
+
+### 界面回归
+
+`DashboardUiInstrumentation` 使用合成报告检查界面，不启动 `MonitorService`，不能证明任何检测在设备上有效。深色、字体、密度只在被测 Activity 内覆盖，不修改设备设置。屏幕须已解锁。
 
 ```sh
-./gradlew --no-daemon :app:assembleDebug :app:assembleRelease :app:lintDebug
-```
-
-依赖版本及 SDK / NDK 安装要求见根目录 `README.txt`。
-
-## UI 回归
-
-新增 `DashboardUiInstrumentation` 用明确的 synthetic UI fixture 检查页面与状态，不启动真实采集器，不替代 ARM64 真机采集验收。Fixture 只存在于测试 APK。
-
-```sh
-./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest \
+./gradlew :app:assembleDebug :app:assembleDebugAndroidTest \
   -PgpuCheckTestRunner=com.gpucheck.app.DashboardUiInstrumentation
-adb install -r app/build/outputs/apk/debug/app-debug.apk
-adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-adb shell am instrument -w -r \
-  com.gpucheck.app.test/com.gpucheck.app.DashboardUiInstrumentation
+adb install -r -t app/build/outputs/apk/debug/app-debug.apk
+adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb shell am instrument -w -r com.gpucheck.app.test/com.gpucheck.app.DashboardUiInstrumentation
 adb pull /sdcard/Android/data/com.gpucheck.app/files/ui-smoke ./ui-smoke
 ```
 
-回归涵盖待机、真实字段映射、CPU 排序与自身 / 内核线程排除、页签切换保持会话、进程证据面板、解析错误后清空、无报告后恢复待机。截图文件明确标记 `ui-fixture`，仅用于布局检查。
+| 参数 | 作用 |
+| --- | --- |
+| `-e only light,dark` | 只运行指定场景：`idle`、`light`、`dark`、`large`、`tablet`、`rotation` |
+| `-e screenshots false` | 不截图 |
+| `-e replay 文件名` | 另外载入应用外部文件目录中的一份真实报告，检查布局并记录解析和绑定耗时 |
 
-正式 APK 仍仅包含 `arm64-v8a` 原生库；软件模拟器上的布局测试结果不能用于证明 KGSL、AVC、厂商 Binder 或真实进程探测在设备上可用。
+覆盖内容：解析与排序规则、每种检测状态和组状态、三种筛选、缺失 `guard`、无法解析的报告、会话错误、频率提示过期、旧值清空、行复用与滚动保持、触控尺寸、旋转恢复。截图文件名以 `ui-fixture` 结尾。
+
+真实会话中的界面与报告一致性由 `ServiceDeviceInstrumentation` 检查。

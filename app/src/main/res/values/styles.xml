@@ -1,17 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="BaseAppTheme" parent="android:style/Theme.Material.NoActionBar">
-        <item name="android:fontFamily">sans</item>
-        <item name="android:windowLightStatusBar">false</item>
-        <item name="android:windowActionModeOverlay">true</item>
-        <item name="android:windowBackground">@color/app_background</item>
-        <item name="android:statusBarColor">@color/app_background</item>
-        <item name="android:navigationBarColor">@color/app_background</item>
-        <item name="android:colorAccent">@color/app_accent</item>
-        <item name="android:textColorPrimary">@color/app_text</item>
-        <item name="android:textColorSecondary">@color/app_text_secondary</item>
-        <item name="android:colorControlHighlight">#2380D8EB</item>
-        <item name="android:windowSoftInputMode">adjustResize</item>
+    <style name="UiBase" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowLightStatusBar">true</item>
     </style>
-    <style name="AppTheme" parent="BaseAppTheme" />
+    <style name="UiSheetBase" parent="android:style/Theme.Material.Light.Dialog.NoActionBar" />
+
+    <style name="AppThemeCommon" parent="UiBase">
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:windowBackground">@color/ui_background</item>
+        <item name="android:statusBarColor">@color/ui_background</item>
+        <item name="android:navigationBarColor">@color/ui_surface</item>
+        <item name="android:colorAccent">@color/ui_accent</item>
+        <item name="android:colorControlHighlight">@color/ui_ripple</item>
+        <item name="android:textColorPrimary">@color/ui_ink</item>
+        <item name="android:textColorSecondary">@color/ui_ink_secondary</item>
+    </style>
+    <style name="AppTheme" parent="AppThemeCommon">
+        <!-- API 26 cannot switch navigation icons from XML, so it keeps a dark bar in both themes. -->
+        <item name="android:navigationBarColor">#0E1216</item>
+    </style>
+    <style name="EvidenceSheet" parent="UiSheetBase">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:colorAccent">@color/ui_accent</item>
+        <item name="android:colorControlHighlight">@color/ui_ripple</item>
+    </style>
 </resources>

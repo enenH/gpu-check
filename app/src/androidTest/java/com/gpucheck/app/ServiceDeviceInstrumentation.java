@@ -173,13 +173,18 @@ public final class ServiceDeviceInstrumentation extends Instrumentation {
             }
             screenshot("service-ui-active.png");
             summary.put("activeUi", captureUi());
-            onMain(() -> check(((View) field("overlayCard")).performClick(), "Overlay evidence card did not open"));
+            onMain(() -> {
+                activity.openPage(UiPage.EVIDENCE);
+                check(activity.evidence.overlay.root.isShown() && activity.evidence.overlay.root.performClick(),
+                        "Overlay evidence row did not open");
+            });
             waitForIdleSync();
             long dialogDeadline = SystemClock.elapsedRealtime() + 3000;
             boolean dialogVisible = false;
             while (SystemClock.elapsedRealtime() < dialogDeadline) {
                 android.view.accessibility.AccessibilityNodeInfo root = getUiAutomation().getRootInActiveWindow();
-                if (root != null && !root.findAccessibilityNodeInfosByText("悬浮窗检测依据").isEmpty()) {
+                if (root != null && !root.findAccessibilityNodeInfosByText(
+                        activity.getString(R.string.evidence_overlay_scope)).isEmpty()) {
                     dialogVisible = true;
                     break;
                 }
@@ -541,26 +546,29 @@ public final class ServiceDeviceInstrumentation extends Instrumentation {
             }
             if (order.length() > 0) nonemptyUiSnapshots++;
             maximumUiCandidates = Math.max(maximumUiCandidates, order.length());
-            TextView errors = (TextView) field("errorText");
-            TextView overlayLabel = (TextView) field("overlayStatus");
-            TextView overlayNames = (TextView) field("overlayNames");
+            TextView errors = activity.evidence.limits;
+            TextView overlayLabel = activity.overview.overlayRow.title;
+            TextView overlayNames = activity.overview.overlayRow.body;
             JSONObject overlay = shown == null ? null : shown.optJSONObject("overlay");
             boolean suspected = overlay != null && overlay.optBoolean("suspected");
             validation("外挂悬浮窗".contentEquals(overlayLabel.getText()) == suspected,
                     "overlay_label", "Overlay label does not match the displayed report");
-            if (suspected) validation(overlayLabel.getCurrentTextColor() == android.graphics.Color.rgb(255, 119, 125)
+            validation((overlayLabel.getVisibility() == View.VISIBLE) == suspected
+                            && (activity.overview.overlayRow.entry.root.getParent() != null) == suspected,
+                    "overlay_row", "Overlay finding row does not match the displayed report");
+            if (suspected) validation(overlayLabel.getCurrentTextColor() == activity.getColor(R.color.ui_danger)
                             && overlayNames.getVisibility() == View.VISIBLE && overlayNames.length() > 0,
                     "overlay_red", "Overlay alert is not red or lacks names");
-            JSONObject gpuFrequency = GpuFrequencyChecks.ui(shown, (TextView) field("gpuFrequencyWarning"),
-                    (Long) field("gpuFrequencyReceivedAtMs"), MonitorService.running
-                            && (Boolean) field("refreshActive") && !(Boolean) field("monitorStopRequested"));
+            JSONObject gpuFrequency = GpuFrequencyChecks.ui(shown, activity.overview.frequencyRow.title,
+                    activity.gpuFrequencyReceivedAtMs, MonitorService.running
+                            && activity.refreshActive && !activity.monitorStopRequested, activity.getColor(R.color.ui_danger));
             result.set(new JSONObject().put("renderedReportPresent", shown != null)
                     .put("hasRealSample", shown != null && shown.has("sampleIndex"))
                     .put("sampleIndex", shown == null ? -1 : shown.optLong("sampleIndex", -1))
                     .put("collectorPid", shown == null ? -1 : shown.optInt("collectorPid", -1))
-                    .put("heroStatus", ((TextView) field("heroStatus")).getText().toString())
-                    .put("gpuExecStatus", ((TextView) field("gpuExecStatus")).getText().toString())
-                    .put("gpuExecRows", ((TextView) field("gpuExecRows")).getText().toString())
+                    .put("heroStatus", activity.overview.verdictTitle.getText().toString())
+                    .put("gpuExecStatus", activity.evidence.exec.body.getText().toString())
+                    .put("gpuExecRows", activity.evidence.exec.meta.getText().toString())
                     .put("gpuFrequency", gpuFrequency)
                     .put("overlayStatus", overlayLabel.getText().toString()).put("overlayColor", overlayLabel.getCurrentTextColor())
                     .put("overlayNames", overlayNames.getText().toString()).put("overlaySuspected", suspected)
